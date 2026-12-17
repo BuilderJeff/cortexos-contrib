@@ -46,7 +46,7 @@ pub fn wrap_spans(spans: &[Span<'static>], width: usize, first: &str, rest: &str
                     continue;
                 }
                 if w + tw > width {
-                    let (head, tail) = split_at_width(&piece, width - w);
+                    let (head, tail) = split_at_width(&piece, width.saturating_sub(w));
                     current.push(Span::styled(head, span.style));
                     newline(&mut lines, &mut current, &mut w, &mut start);
                     if tail.is_empty() {

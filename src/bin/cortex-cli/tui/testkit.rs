@@ -214,3 +214,16 @@ fn mono_theme_draws_without_colour_or_tint() {
         assert!(matches!(cell.bg, Color::Reset) && !matches!(cell.fg, Color::Rgb(..)), "{cell:?}");
     }
 }
+
+#[test]
+fn long_keys_wide_text_and_tiny_windows_do_not_panic_or_overflow() {
+    for (w, h) in [(20, 5), (12, 4), (10, 3), (24, 10), (40, 12)] {
+        let (mut app, _dir) = app();
+        app.table("t", vec![("a-very-long-key-name-that-goes-on-and-on-forever".into(), "日本語日本語日本語 😀😀😀 value value".into())]);
+        app.items.push(Item::Shell { cmd: "echo 日本語日本語日本語日本語😀😀😀😀 abc".into(), out: "日本語".repeat(30), running: false });
+        feed_run(&mut app, true);
+        let screen = dump(&app, w, h);
+        assert!(screen.lines().count() <= h as usize, "{w}x{h}");
+        assert!(screen.lines().all(|l| unicode_width::UnicodeWidthStr::width(l) <= w as usize), "{w}x{h}:\n{screen}");
+    }
+}

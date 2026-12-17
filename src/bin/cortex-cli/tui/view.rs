@@ -160,7 +160,7 @@ impl App {
         let home = std::env::var("HOME").unwrap_or_default();
         let folder = self.cwd.display().to_string();
         let folder = if home.is_empty() { folder } else { folder.replacen(&home, "~", 1) };
-        let mut place = vec![Span::styled(truncate(&folder, 48), text)];
+        let mut place = vec![Span::styled(truncate(&folder, 48.min(w.saturating_sub(KEY + 1)).max(8)), text)];
         if !self.branch.is_empty() {
             put(&mut place, format!("  {}", self.branch), dim);
         }
@@ -203,14 +203,14 @@ impl App {
             Item::Text(body) => out.extend(markdown(body, th, w, "  ")),
             Item::Table(title, rows) => {
                 out.push(Line::from(Span::styled(format!("  {title}"), text.add_modifier(Modifier::BOLD))));
-                let key_w = rows.iter().map(|(k, _)| uw(k)).max().unwrap_or(0).min(34);
+                let key_w = rows.iter().map(|(k, _)| uw(k)).max().unwrap_or(0).min(34).min(w / 3);
                 for (k, v) in rows {
                     let pad = " ".repeat(key_w.saturating_sub(uw(k)));
                     out.extend(wrap_spans(&[Span::styled(v.clone(), dim)], w, &format!("  {k}{pad}  "), &format!("  {}  ", " ".repeat(key_w)), text));
                 }
             }
             Item::Shell { cmd, out: output, running } => {
-                out.push(Line::from(vec![Span::styled("! ", Style::default().fg(th.ok)), Span::styled(cmd.clone(), text)]));
+                out.extend(wrap_spans(&[Span::styled(cmd.clone(), text)], w, "! ", "  ", Style::default().fg(th.ok)));
                 if *running {
                     out.push(Line::from(Span::styled("  running…", dim)));
                 }
