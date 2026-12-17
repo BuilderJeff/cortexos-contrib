@@ -42,6 +42,13 @@ impl Sandbox {
     }
 }
 
+impl Drop for Sandbox {
+    /// A failed assertion must not leave a daemon (and its stand-in OpenSky) running.
+    fn drop(&mut self) {
+        let _ = self.sky(&["stop"]);
+    }
+}
+
 fn text(output: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
 }
