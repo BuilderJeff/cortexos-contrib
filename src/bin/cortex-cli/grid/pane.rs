@@ -93,6 +93,40 @@ impl Shared {
     }
 }
 
+/// Process ids of live children, so a panic (the release profile aborts, skipping Drop) can still stop them.
+static LIVE: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+fn live_add(pid: i32) {
+    if let Ok(mut live) = LIVE.lock() {
+        live.push(pid);
+    }
+}
+
+fn live_remove(pid: i32) {
+    if let Ok(mut live) = LIVE.lock() {
+        live.retain(|p| *p != pid);
+    }
+}
+
+/// Called from the panic hook: SIGKILL every registered child's process group and the child itself.
+#[cfg(unix)]
+pub fn kill_registered_children() {
+    let pids: Vec<i32> = match LIVE.try_lock() {
+        Ok(live) => live.clone(),
+        Err(_) => return,
+    };
+    for pid in pids {
+        signal_group(pid, libc::SIGKILL);
+        // SAFETY: kill only sends a signal; pid > 1 guards against init and process-group semantics.
+        if pid > 1 {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn kill_registered_children() {}
+
 pub struct Run {
     master: Box<dyn MasterPty + Send>,
     tx: Sender<Vec<u8>>,
@@ -278,6 +312,9 @@ impl Pane {
             }
         });
 
+        if let Some(pid) = child.process_id() {
+            live_add(pid as i32);
+        }
         self.run = Some(Run { master: pair.master, tx, child });
         Ok(())
     }
@@ -305,6 +342,9 @@ impl Pane {
         let Some(run) = &mut self.run else { return false };
         match run.child.try_wait() {
             Ok(Some(status)) => {
+                if let Some(pid) = run.child.process_id() {
+                    live_remove(pid as i32);
+                }
                 self.exit = Some(status.exit_code() as i32);
                 self.run = None;
                 true
@@ -357,6 +397,9 @@ impl Pane {
         }
         doomed.signal(libc::SIGKILL);
         if let Some(mut run) = self.run.take() {
+            if let Some(pid) = run.child.process_id() {
+                live_remove(pid as i32);
+            }
             let _ = run.child.kill();
             let _ = run.child.wait();
         }
@@ -406,6 +449,18 @@ mod tests {
         assert_eq!(std::mem::take(&mut parser.callbacks_mut().replies), b"\x1b[1;6R", "cursor report after 'hello'");
         parser.process(b"\x1b[c");
         assert!(!parser.callbacks().replies.is_empty(), "device attributes answered");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn panic_cleanup_kills_registered_children() {
+        let mut child = std::process::Command::new("sleep").arg("31339").spawn().unwrap();
+        let pid = child.id() as i32;
+        live_add(pid);
+        kill_registered_children();
+        let status = child.wait().unwrap();
+        live_remove(pid);
+        assert!(!status.success(), "sleep was killed");
     }
 
     #[test]

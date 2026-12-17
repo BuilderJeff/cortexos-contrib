@@ -118,7 +118,7 @@ pub fn encode(key: &KeyEvent, app_cursor: bool) -> Vec<u8> {
                     '\\' | '4' => Some(0x1c),
                     ']' | '5' => Some(0x1d),
                     '^' | '6' => Some(0x1e),
-                    '_' | '7' | '-' => Some(0x1f),
+                    '_' | '7' | '-' | '/' => Some(0x1f),
                     '?' | '8' => Some(0x7f),
                     _ => None,
                 };
@@ -190,6 +190,7 @@ mod tests {
         assert_eq!(enc(KeyCode::Char('z'), KeyModifiers::CONTROL), vec![26]);
         assert_eq!(enc(KeyCode::Char('['), KeyModifiers::CONTROL), vec![27]);
         assert_eq!(enc(KeyCode::Char(' '), KeyModifiers::CONTROL), vec![0]);
+        assert_eq!(enc(KeyCode::Char('/'), KeyModifiers::CONTROL), vec![0x1f], "Ctrl+/ is undo in readline");
         assert_eq!(enc(KeyCode::Char('b'), KeyModifiers::ALT), b"\x1bb");
         assert_eq!(enc(KeyCode::Char('a'), KeyModifiers::ALT | KeyModifiers::CONTROL), b"\x1b\x01");
     }

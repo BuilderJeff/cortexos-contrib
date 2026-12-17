@@ -118,6 +118,7 @@ pub fn run(loadout_arg: Option<String>) -> Result<(), Box<dyn Error>> {
     let _ = ratatui::crossterm::execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        pane::kill_registered_children();
         let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
         previous(info);
     }));
@@ -171,6 +172,12 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, rx: Receiver<Msg>, 
         }
     }
     Ok(())
+}
+
+/// Pasted text must not carry escape sequences: an embedded ESC[201~ would end the bracket early
+/// and run the rest as typed commands.
+fn sanitize_paste(text: &str) -> String {
+    text.chars().filter(|c| *c != '\x1b').collect()
 }
 
 fn short(text: &str, max: usize) -> String {
@@ -370,6 +377,8 @@ impl App {
         }
         pane.scroll_live();
         let bracketed = pane.shared.lock().screen().bracketed_paste();
+        let text = sanitize_paste(text);
+        let text = text.as_str();
         if bracketed {
             let mut bytes = b"\x1b[200~".to_vec();
             bytes.extend_from_slice(text.as_bytes());
@@ -792,6 +801,12 @@ mod tests {
         a.zoom = false;
         a.layout();
         assert_eq!(a.sidebar.width, 0, "narrow terminals drop the sidebar");
+    }
+
+    #[test]
+    fn paste_cannot_close_its_own_bracket() {
+        assert_eq!(sanitize_paste("a\x1b[201~rm -rf x"), "a[201~rm -rf x");
+        assert_eq!(sanitize_paste("plain\nüber"), "plain\nüber");
     }
 
     #[test]
