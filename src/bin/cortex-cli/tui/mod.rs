@@ -806,7 +806,7 @@ impl App {
             "todo" | "connect" => self.user_tool_command(&name, &rest),
             "theme" => match Theme::named(&arg) {
                 Some(theme) => { self.theme = theme; self.dirty = true; }
-                None => self.notice(format!("theme: {} (dark, light or mono)", self.theme.name)),
+                None => self.notice(format!("theme: {} (dark, light or mono; start with NO_COLOR=1 or CORTEX_THEME=light to pick one up front)", self.theme.name)),
             },
             "permissions" | "plan" | "approval" => {
                 let value = if name == "plan" { "plan" } else { arg.as_str() };
