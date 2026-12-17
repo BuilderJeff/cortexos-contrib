@@ -96,7 +96,18 @@ fn spawn_daemon(voice: bool) -> Result<(), Box<dyn Error>> {
     if !voice {
         command.arg("--no-voice");
     }
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()?;
+    // A new session: no controlling terminal, so OpenSky cannot pop an approval prompt into a
+    // terminal you are not watching (a model's click or typing is then refused), and Ctrl+C in the
+    // terminal that started it does not reach it.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     Ok(())
 }
 
@@ -287,8 +298,14 @@ fn dispatch(run: &Run, text: &str, since: Instant) -> Result<Option<Outcome>, Bo
         }
     };
     let route_ms = ms(t_route);
+    // A mis-heard word or a cough must not start an agent: unnamed speech needs a few words to be a task.
+    let too_short = run.source == "voice" && routed.route == Route::Task && routed.reason == "not a desktop action" && routed.text.split_whitespace().count() < 3;
     say_line(run.flags, "heard", &routed.text);
     say_line(run.flags, "route", &format!("{} ({})", routed.route.name(), routed.reason));
+    if too_short && !run.flags.dry {
+        println!("not a command: too short to be a task (start with \"cortex\" to force it)");
+        return Ok(None);
+    }
     if run.flags.dry {
         if run.flags.json {
             println!("{}", json!({"route": routed.route.name(), "reason": routed.reason, "text": routed.text, "route_ms": route_ms}));
@@ -363,7 +380,9 @@ fn listen(config: &Config, f: &Flags) -> Result<(), Box<dyn Error>> {
     let mut vad = Vad::new(8_000, 15_000);
     let mut pcm: Vec<i16> = Vec::new();
     let mut buffer = [0u8; sky::BLOCK * 2];
-    let mut early: Option<(usize, std::thread::JoinHandle<Result<String, String>>)> = None;
+    // The transcript of the speech so far, made at the start of a pause, and the block it was made at.
+    let mut early: Option<(usize, String)> = None;
+    let mut instant: Option<(String, Instant)> = None;
     let mut first = true;
     let mut blocks = 0usize;
     let mut result: Option<(Hear, Instant)> = None;
@@ -393,9 +412,15 @@ fn listen(config: &Config, f: &Flags) -> Result<(), Box<dyn Error>> {
         blocks += 1;
         match vad.push(&block) {
             Hear::Early => {
+                // About 30 ms with a warm server: done long before the pause is over.
+                let pause_began = Instant::now();
                 let from = vad.start.unwrap_or(0).saturating_sub(10) * sky::BLOCK;
-                let clip = pcm[from.min(pcm.len())..].to_vec();
-                early = Some((blocks, std::thread::spawn(move || sky::transcribe(port, &clip))));
+                let text = sky::transcribe(port, &pcm[from.min(pcm.len())..])?;
+                if config.sky.fast_on() && sky::instant(&text) {
+                    instant = Some((text.clone(), pause_began));
+                    break;
+                }
+                early = Some((blocks, text));
             }
             Hear::End | Hear::Timeout => {
                 result = Some((if vad.speaking { Hear::End } else { Hear::Timeout }, Instant::now()));
@@ -410,6 +435,13 @@ fn listen(config: &Config, f: &Flags) -> Result<(), Box<dyn Error>> {
         let _ = stderr.read_to_string(&mut error_text);
     }
     let _ = child.wait();
+    if let Some((text, at)) = instant {
+        // The last spoken word was EARLY_QUIET blocks ago.
+        let since = at.checked_sub(Duration::from_millis(sky::EARLY_QUIET as u64 * 20)).unwrap_or(at);
+        say_line(f, "hear", "instant (a safe view command, acted on at the start of the pause)");
+        dispatch(&Run { config, source: "voice", flags: f }, &text, since)?;
+        return Ok(());
+    }
     let Some((hear, t_end)) = result else {
         if first {
             let hint = if error_text.trim().is_empty() { String::new() } else { format!(": {}", error_text.trim().lines().last().unwrap_or("")) };
@@ -425,7 +457,7 @@ fn listen(config: &Config, f: &Flags) -> Result<(), Box<dyn Error>> {
     let since = t_end.checked_sub(Duration::from_millis(sky::END_QUIET as u64 * 20)).unwrap_or(t_end);
     let t_hear = Instant::now();
     let transcript = match early {
-        Some((at, handle)) if blocks - at <= sky::END_QUIET - sky::EARLY_QUIET => handle.join().map_err(|_| "speech thread failed")??,
+        Some((at, text)) if blocks - at <= sky::END_QUIET - sky::EARLY_QUIET => text,
         _ => {
             let from = vad.start.unwrap_or(0).saturating_sub(10) * sky::BLOCK;
             sky::transcribe(port, &pcm[from.min(pcm.len())..])?

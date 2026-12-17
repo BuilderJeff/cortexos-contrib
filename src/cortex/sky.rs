@@ -47,9 +47,17 @@ pub struct SkyConfig {
     /// (a `cortex-cli run` task), `todo` (a reminder) or `off` (say so and do nothing).
     #[serde(default)]
     pub tasks: Option<String>,
+    /// Act on a short safe command (`scroll down`) as soon as the pause starts, not when it ends.
+    /// On unless set to `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast: Option<bool>,
 }
 
 impl SkyConfig {
+    pub fn fast_on(&self) -> bool {
+        self.fast.unwrap_or(true)
+    }
+
     pub fn tasks_mode(&self) -> &str {
         self.tasks.as_deref().unwrap_or("run")
     }
@@ -71,6 +79,14 @@ impl SkyConfig {
             "model" => self.model = value,
             "whisper-model" => self.whisper_model = value,
             "mic" => self.mic = value,
+            "fast" => {
+                self.fast = match value.as_deref() {
+                    None => None,
+                    Some("on") => Some(true),
+                    Some("off") => Some(false),
+                    Some(_) => return Err("fast is on or off".into()),
+                };
+            }
             "tasks" => {
                 if let Some(v) = &value
                     && !matches!(v.as_str(), "run" | "todo" | "off")
@@ -79,7 +95,7 @@ impl SkyConfig {
                 }
                 self.tasks = value;
             }
-            _ => return Err("keys: dir, provider, model, whisper-model, mic, tasks".into()),
+            _ => return Err("keys: dir, provider, model, whisper-model, mic, tasks, fast".into()),
         }
         Ok(())
     }
@@ -248,6 +264,20 @@ pub fn route(text: &str, local: bool, model: bool) -> Routed {
         return Routed { route: Route::Desktop, text, reason: "about the screen, OpenSky's model" };
     }
     Routed { route: Route::Task, text, reason: "not a desktop action" }
+}
+
+/// Commands that are safe to run the moment a pause starts: they only move the view, never carry
+/// text, and a wrong or doubled one is undone by the opposite command. Exact phrases only.
+pub fn instant(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    let phrase = lower.trim_matches(|c: char| !c.is_alphanumeric() && c != ' ');
+    let phrase = phrase.strip_prefix("please ").unwrap_or(phrase);
+    const SAFE: [&str; 19] = [
+        "scroll down", "scroll up", "scroll to the top", "scroll to the bottom", "page down", "page up", "next tab", "previous tab",
+        "go back", "go forward", "zoom in", "zoom out", "reset zoom", "switch apps", "new tab", "last tab", "a little more", "a bit more",
+        "scroll down a bit",
+    ];
+    SAFE.contains(&phrase)
 }
 
 /// Words a speech model invents out of silence or noise. A request that is only these is dropped.
@@ -1016,6 +1046,18 @@ mod tests {
     }
 
     #[test]
+    fn only_exact_view_commands_run_at_the_start_of_a_pause() {
+        assert!(instant("Scroll down."));
+        assert!(instant("please go back"));
+        assert!(instant("  Zoom in!"));
+        assert!(!instant("scroll down 3000"), "an amount may follow the pause");
+        assert!(!instant("type scroll down"));
+        assert!(!instant("open downloads"));
+        assert!(!instant("click"));
+        assert!(!instant(""));
+    }
+
+    #[test]
     fn transcripts_drop_noise_and_invented_words() {
         assert_eq!(clean_transcript(" Scroll down.\n"), "Scroll down.");
         assert_eq!(clean_transcript("[BLANK_AUDIO]"), "");
@@ -1156,6 +1198,10 @@ mod tests {
         assert!(config.set("tasks", "sometimes").is_err());
         config.set("tasks", "todo").unwrap();
         assert_eq!(config.tasks_mode(), "todo");
+        assert!(config.fast_on());
+        config.set("fast", "off").unwrap();
+        assert!(!config.fast_on());
+        assert!(config.set("fast", "maybe").is_err());
         config.set("provider", "-").unwrap();
         assert_eq!(config.provider, None);
         assert!(config.set("colour", "red").is_err());
