@@ -37,6 +37,8 @@ use std::time::{Duration, Instant};
 use theme::Theme;
 
 mod agents_view;
+#[cfg(test)]
+mod testkit;
 
 pub(crate) const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
@@ -1362,17 +1364,23 @@ impl App {
     }
 }
 
+impl App {
+    fn new(config: Config, record: Arc<Record>, cwd: PathBuf, history: Vec<String>, history_path: Option<PathBuf>) -> App {
+        let (bg_tx, bg_rx) = channel();
+        App {
+            cfg: config, cwd, record, theme: Theme::dark(), items: vec![Item::Welcome], input: Input::default(), popup: None, popup_sel: 0,
+            history, history_pos: None, history_draft: String::new(), history_path, scroll: 0, running: false, rx: None, bg_tx, bg_rx, queue: VecDeque::new(),
+            verbose: false, dash: Dash::Auto, session_context: true, last_exchange: None, attached: vec![], skills: vec![], runs: vec![], held_files: vec![], popup_token: String::new(), agents_view: None, feed: VecDeque::new(),
+            week: vec![], day_spent: 0.0, frame: 0, branch: String::new(), born: Instant::now(), anim_until: Instant::now() + Duration::from_millis(2600), pulse: None, run_started: None, dirty: true, quit: false, last_ctrl_c: None, last_esc: None, notice: None, update_note: None, setup: None,
+        }
+    }
+}
+
 pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let record = Arc::new(crate::open_record()?);
     let history_path = Config::path().ok().and_then(|p| p.parent().map(|d| d.join("cortex-cli-history")));
     let history: Vec<String> = history_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.lines().filter_map(|l| serde_json::from_str::<String>(l).ok()).rev().take(500).collect::<Vec<_>>().into_iter().rev().collect()).unwrap_or_default();
-    let (bg_tx, bg_rx) = channel();
-    let mut app = App {
-        cfg: config, cwd: std::env::current_dir()?, record, theme: Theme::dark(), items: vec![Item::Welcome], input: Input::default(), popup: None, popup_sel: 0,
-        history, history_pos: None, history_draft: String::new(), history_path, scroll: 0, running: false, rx: None, bg_tx, bg_rx, queue: VecDeque::new(),
-        verbose: false, dash: Dash::Auto, session_context: true, last_exchange: None, attached: vec![], skills: vec![], runs: vec![], held_files: vec![], popup_token: String::new(), agents_view: None, feed: VecDeque::new(),
-        week: vec![], day_spent: 0.0, frame: 0, branch: String::new(), born: Instant::now(), anim_until: Instant::now() + Duration::from_millis(2600), pulse: None, run_started: None, dirty: true, quit: false, last_ctrl_c: None, last_esc: None, notice: None, update_note: None, setup: None,
-    };
+    let mut app = App::new(config, record, std::env::current_dir()?, history, history_path);
     app.branch = cortexos::cortex::gate::git(&app.cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).trim().to_owned();
     if !app.cfg.setup_done {
         app.start_setup();
