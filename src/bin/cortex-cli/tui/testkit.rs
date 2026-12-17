@@ -17,6 +17,7 @@ pub fn app() -> (App, tempfile::TempDir) {
     let mut app = App::new(config, record, PathBuf::from("/work/cortexos"), vec![], None);
     app.branch = "main".into();
     app.day_spent = 1.29;
+    app.stats_loaded = true;
     app.week = vec![0, 12_000, 40_000, 3_000, 90_000, 21_000, 58_000];
     (app, dir)
 }
@@ -127,4 +128,89 @@ fn bench_frames() {
     app.scroll = 0;
     feed_run(&mut app, false);
     println!("frame, long transcript + live run: {:.3} ms", time(&app, 100));
+}
+
+#[test]
+fn the_cached_window_matches_a_full_rebuild_and_wraps_once() {
+    let (mut app, _dir) = long_app(6);
+    app.anim_until = Instant::now();
+    let width = 90;
+    let full = app.transcript(width);
+    for (height, scroll) in [(30, 0), (30, 7), (12, 100), (500, 0), (30, 100_000)] {
+        let (window, used) = app.visible_lines(width, height, scroll);
+        let max = full.len().saturating_sub(height);
+        assert_eq!(used, scroll.min(max), "scroll is clamped to the top");
+        let end = full.len() - used;
+        let expected = &full[end.saturating_sub(height)..end];
+        let text = |lines: &[Line]| lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect::<Vec<_>>();
+        assert_eq!(text(&window), text(expected), "height {height} scroll {scroll}");
+    }
+    let misses = app.cache.borrow().misses;
+    assert!(misses > 0);
+    app.visible_lines(width, 30, 0);
+    app.visible_lines(width, 30, 5);
+    assert_eq!(app.cache.borrow().misses, misses, "a second frame at the same width re-wraps nothing");
+    app.visible_lines(width + 1, 30, 0);
+    assert!(app.cache.borrow().misses > misses, "a new width wraps again");
+}
+
+#[test]
+fn only_finished_items_are_cached() {
+    let (mut app, _dir) = app();
+    feed_run(&mut app, false);
+    app.visible_lines(80, 30, 0);
+    let live = app.cache.borrow().misses;
+    app.visible_lines(80, 30, 0);
+    let again = app.cache.borrow().misses;
+    assert_eq!(again, live, "the user line is cached after the first frame");
+    let run_index = app.items.len() - 1;
+    assert!(app.cache.borrow().lines.get(run_index).is_none_or(Option::is_none), "the live run is rebuilt every frame");
+    app.apply(Event::AgentDone { agent: "s2".into(), ok: true, text: "done".into(), tokens_in: 1, tokens_out: 1, cost: 0.0, millis: 1, cached: false });
+    app.apply(Event::Finished { run: 1, ok: true, text: "all done".into(), cost: 0.0, baseline: 0.0, tokens: 2 });
+    app.visible_lines(80, 30, 0);
+    let done = app.cache.borrow().misses;
+    app.visible_lines(80, 30, 0);
+    assert_eq!(app.cache.borrow().misses, done, "once finished it is cached too");
+}
+
+#[test]
+fn finished_agents_collapse_after_three() {
+    let (mut app, _dir) = app();
+    app.apply_user("many");
+    for i in 0..6 {
+        let id = format!("s{i}");
+        app.apply(Event::AgentStarted { agent: id.clone(), role: "worker".into(), model: "sonnet".into(), level: 2, task: format!("task {i}") });
+        app.apply(Event::AgentDone { agent: id, ok: true, text: String::new(), tokens_in: 1000, tokens_out: 0, cost: 0.0, millis: 1, cached: false });
+    }
+    let shown = dump(&app, 100, 24);
+    assert!(shown.contains("4 agents done"), "{shown}");
+    assert!(shown.contains("task 5") && shown.contains("task 4") && !shown.contains("task 0"), "{shown}");
+    app.verbose = true;
+    assert!(dump(&app, 100, 40).contains("task 0"), "verbose shows every agent");
+}
+
+#[test]
+fn every_screen_fits_in_small_and_large_windows() {
+    for (w, h) in [(40, 12), (60, 20), (100, 30), (180, 50)] {
+        let (mut app, _dir) = app();
+        feed_run(&mut app, true);
+        app.input.insert_str("a long prompt that wraps around the edge of a small window ".repeat(3).as_str());
+        for screen in [dump(&app, w, h), { app.running = true; dump(&app, w, h) }] {
+            assert!(screen.lines().count() <= h as usize);
+            assert!(screen.lines().all(|l| l.chars().count() <= w as usize), "{w}x{h}");
+        }
+    }
+}
+
+#[test]
+fn mono_theme_draws_without_colour_or_tint() {
+    let (mut app, _dir) = app();
+    app.theme = Theme::mono();
+    feed_run(&mut app, true);
+    let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    let buffer = terminal.backend().buffer();
+    for cell in buffer.content() {
+        assert!(matches!(cell.bg, Color::Reset) && !matches!(cell.fg, Color::Rgb(..)), "{cell:?}");
+    }
 }
