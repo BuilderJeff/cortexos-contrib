@@ -19,13 +19,8 @@ impl Spec {
         Spec { name: name.into(), cwd: cwd.into(), command: command.into(), autostart }
     }
 
-    /// The paid-GPU workspace never starts by itself, whatever a file says.
-    pub fn is_paid_gpu(&self) -> bool {
-        self.command.split_whitespace().any(|w| w == "opencode-aws")
-    }
-
     pub fn may_autostart(&self) -> bool {
-        self.autostart && !self.is_paid_gpu()
+        self.autostart
     }
 }
 
@@ -38,20 +33,15 @@ pub fn defaults() -> Loadouts {
             "main".into(),
             vec![
                 Spec::new("cortex", "~", "cortex", true),
-                Spec::new("Caltech", "~/Desktop/augenblick-rabin-kalshi", "cortex", true),
-                Spec::new("Essays", "~/Desktop/college-essay", "cortex", true),
                 Spec::new("Claude", "~", "claude", true),
                 Spec::new("Codex", "~", "codex", false),
-                Spec::new("AWS Qwen4", "~", "opencode-aws", false),
+                Spec::new("Local model", "~", "opencode", false),
                 Spec::new("shell", "~", "zsh", true),
             ],
         ),
         (
-            "essays".into(),
-            vec![
-                Spec::new("Essays", "~/Desktop/college-essay", "cortex", true),
-                Spec::new("Essays Claude", "~/Desktop/college-essay", "claude", false),
-            ],
+            "solo".into(),
+            vec![Spec::new("cortex", "~", "cortex", true), Spec::new("shell", "~", "zsh", true)],
         ),
     ]
 }
@@ -138,14 +128,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_have_main_and_essays_and_roundtrip() {
+    fn defaults_have_main_and_solo_and_roundtrip() {
         let d = defaults();
         assert_eq!(d[0].0, "main");
-        assert_eq!(d[0].1.len(), 7);
-        assert_eq!(d[0].1[5].name, "AWS Qwen4");
-        assert!(!d[0].1[5].may_autostart());
-        assert!(!d[0].1[4].autostart, "Codex waits for Enter");
-        assert_eq!(d[1].0, "essays");
+        assert_eq!(d[0].1.len(), 5);
+        assert_eq!(d[0].1[3].name, "Local model");
+        assert!(!d[0].1[3].may_autostart(), "a local model waits for Enter");
+        assert!(!d[0].1[2].autostart, "Codex waits for Enter");
+        assert_eq!(d[1].0, "solo");
         assert_eq!(d[1].1.len(), 2);
         assert_eq!(parse(&render(&d)).unwrap(), d);
     }
@@ -160,8 +150,8 @@ mod tests {
     }
 
     #[test]
-    fn the_paid_gpu_never_autostarts() {
-        assert!(!Spec::new("a", "~", "opencode-aws", true).may_autostart());
+    fn autostart_follows_the_file() {
+        assert!(!Spec::new("a", "~", "opencode", false).may_autostart());
         assert!(Spec::new("a", "~", "cortex", true).may_autostart());
     }
 
@@ -175,7 +165,7 @@ mod tests {
         save(&file, "main", &[Spec::new("one", "~", "zsh", true)]).unwrap();
         let back = load_or_create(&file).unwrap();
         assert_eq!(back[0].1.len(), 1);
-        assert_eq!(back[1].0, "essays", "other loadouts untouched");
+        assert_eq!(back[1].0, "solo", "other loadouts untouched");
         assert_eq!(resolve_cwd("/definitely/not/here"), home());
         assert_eq!(resolve_cwd("~"), home());
     }

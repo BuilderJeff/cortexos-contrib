@@ -42,7 +42,7 @@ const HELP: &[&str] = &[
     "Alt+z           zoom / unzoom the focused pane",
     "Alt+n           new shell      Alt+c  new claude",
     "Alt+x           new codex      Alt+g  new cortex",
-    "Alt+a           new AWS Qwen4 (starts only when you press Enter)",
+    "Alt+a           new local model (opencode; starts when you press Enter)",
     "Alt+r           restart focused (Enter also starts a stopped pane)",
     "Alt+w           close focused (press twice)",
     "Alt+s           save these workspaces as the loadout",
@@ -528,7 +528,7 @@ impl App {
             NewKind::Claude => ("Claude", "claude", cwd, true),
             NewKind::Codex => ("Codex", "codex", cwd, true),
             NewKind::Cortex => ("cortex", "cortex", cwd, true),
-            NewKind::Aws => ("AWS Qwen4", "opencode-aws", "~".to_owned(), false),
+            NewKind::Aws => ("Local model", "opencode", "~".to_owned(), false),
         };
         let spec = Spec::new(&self.unique_name(base), &dir, command, start);
         self.panes.push(Pane::new(spec));
@@ -547,7 +547,7 @@ impl App {
             .iter()
             .map(|p| {
                 let mut spec = p.spec.clone();
-                spec.autostart = (p.running() || spec.autostart) && !spec.is_paid_gpu();
+                spec.autostart = p.running() || spec.autostart;
                 spec
             })
             .collect();
@@ -844,15 +844,15 @@ mod tests {
     }
 
     #[test]
-    fn new_workspaces_get_unique_names_and_aws_waits() {
+    fn new_workspaces_get_unique_names_and_local_model_waits() {
         let mut a = app(1);
         a.run(Cmd::New(NewKind::Aws));
         let aws = a.panes.last().unwrap();
-        assert_eq!(aws.spec.name, "AWS Qwen4");
+        assert_eq!(aws.spec.name, "Local model");
         assert!(!aws.running());
         assert!(!aws.spec.may_autostart());
         a.run(Cmd::New(NewKind::Aws));
-        assert_eq!(a.panes.last().unwrap().spec.name, "AWS Qwen4 2");
+        assert_eq!(a.panes.last().unwrap().spec.name, "Local model 2");
         assert_eq!(a.focus, a.panes.len() - 1);
     }
 
