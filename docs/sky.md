@@ -46,7 +46,7 @@ OpenSky's own app (`cortex sky start --app`, then Ctrl+Space) has its own voice 
 
 ## The record
 
-Each request is stored as an agent event from client `opensky`: how it was given (`typed` or `voice`), where it went, what it did and how long it took. Typed text is never stored, only its length (`type (12 chars)`). Event capture follows your pause setting for agent sources. `cortex sky log -f` follows it live; `cortex grid sky` opens it next to cortex and a shell.
+Each request is stored as an agent event from client `opensky`: how it was given (`typed` or `voice`), where it went, what it did and how long it took. Typed text is never stored, only its length (`type (12 chars)`). Event capture follows your pause setting for agent sources. `cortex sky log -f` follows it live.
 
 ## Models and privacy
 
